@@ -9,9 +9,11 @@
   "scripts": {
     "build": "nx run-many --target=build",
     "build:content": "nx run-many --target=build --projects=editor-core,editor-content,editor-course,editor-webcomponent",
-    "build:all": "nx run-many --target=build --projects=editor-core,editor-content,editor-course,editor-webcomponent,shell-manage",
+    "build:all": "nx run-many --target=build --projects=editor-core,editor-content,editor-course,editor-webcomponent,shell-manage,editor-single-content",
     "build:shell": "nx run shell-manage:build",
     "dev:shell": "nx run shell-manage:dev",
+    "build:single-content": "nx run editor-single-content:build",
+    "dev:single-content": "nx run editor-single-content:dev",
     "publish:webcomponents": "node scripts/publish-webcomponents.mjs",
     "build:pratham": "npm run build:all && npm run publish:webcomponents",
     "test": "nx run-many --target=test",

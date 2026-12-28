@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Single Content Editor Playground</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f7; }
+      single-content-editor { display: block; max-width: 1440px; margin: 0 auto; background: #fff; min-height: 100vh; }
+      #log { position: fixed; right: 8px; bottom: 80px; width: 360px; max-height: 40vh; overflow: auto; margin: 0;
+             background: #111; color: #7ec8e3; font: 11px/1.4 monospace; padding: 8px; border-radius: 6px; opacity: .9; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <single-content-editor></single-content-editor>
+    <pre id="log"></pre>
+    <script type="module">
+      import { SINGLE_CONTENT_EVENTS } from '/src/index.ts';
+
+      const el = document.querySelector('single-content-editor');
+      const log = document.getElementById('log');
+
+      // Every API call goes to {base_url}/... — no dev proxy.
+      // Log in on that host and copy its token into localStorage.token (or set authToken here).
+      el.config = {
+        base_url: 'https://qa-lap.prathamdigital.org',
+        brandLogo: '',
+        channel: 'scp-channel',
+        framework: 'pos-framework',
+        userId: localStorage.getItem('userId') || '',
+        userName: localStorage.getItem('userName') || '',
+        primaryCategories: [
+          { name: 'Learning Resource', value: 'Learning Resource', MUIicon: 'DescriptionOutlined', Description: 'PDFs, videos, audio files, documents' },
+          { name: 'Story', value: 'Story', MUIicon: 'ImportContactsOutlined', Description: 'Stories, case studies, examples' },
+          { name: 'Interactive', value: 'Interactive', MUIicon: 'SportsEsportsOutlined', Description: 'H5P, HTML ZIP, interactive exercises' },
+          { name: 'Activity', value: 'Activity', MUIicon: 'EditOutlined', Description: 'Worksheets, exercises, hands-on tasks' },
+        ],
+      };
+
+      for (const name of SINGLE_CONTENT_EVENTS) {
+        el.addEventListener(name, (e) => {
+          console.log(name, e.detail);
+          log.textContent = `${name}\n${JSON.stringify(e.detail ?? null, null, 2)}\n\n` + log.textContent;
+        });
+      }
+    </script>
+  </body>
+</html>

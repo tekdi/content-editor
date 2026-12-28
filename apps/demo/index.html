@@ -37,12 +37,13 @@
 
       editor-wrapper,
       shell-manage,
-      shell-create {
+      shell-create,
+      single-content-editor {
         display: block;
         width: 100%;
         height: 100%;
       }
-      shell-manage, shell-create { overflow-y: auto; }
+      shell-manage, shell-create, single-content-editor { overflow-y: auto; }
       #token-input, #tenant-input {
         width: 100%;
         background: #0f0f17;
@@ -142,6 +143,7 @@
       <editor-wrapper id="editor"></editor-wrapper>
       <shell-manage id="shell-manage" hidden></shell-manage>
       <shell-create id="shell-create" hidden></shell-create>
+      <single-content-editor id="single-content" hidden></single-content-editor>
     </div>
 
     <div id="sidebar">
@@ -152,6 +154,7 @@
           <option value="course">course</option>
           <option value="shell-manage">shell-manage</option>
           <option value="shell-create">shell-create</option>
+          <option value="single-content">single-content</option>
         </select>
       </div>
 
