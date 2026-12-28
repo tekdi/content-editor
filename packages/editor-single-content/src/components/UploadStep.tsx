@@ -1,8 +1,9 @@
 import { useRef, useState, type DragEvent } from 'react';
-import { Alert, Box, Button, Chip, Divider, IconButton, LinearProgress, Link, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, Divider, IconButton, Link, TextField, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
 import CloseIcon from '@mui/icons-material/Close';
 import FileUploadOutlined from '@mui/icons-material/FileUploadOutlined';
 import LinkIcon from '@mui/icons-material/Link';
@@ -21,8 +22,12 @@ export interface UploadProgress {
 
 export interface UploadStepProps {
   asset: SelectedAsset | null;
-  /** Shown when nothing new is picked but the content already has an artifact (editing). */
-  existingPreview: PreviewSource | null;
+  /** Right-hand preview: the picked asset before upload, the content player after. */
+  preview: PreviewSource | null;
+  /** The content already has an uploaded artifact (Continue is allowed without picking again). */
+  hasUpload: boolean;
+  /** The picked asset is uploaded / attached. */
+  uploaded: boolean;
   fileTypes: FileTypeOption[];
   maxFileSizeBytes: number;
   youtubeRegex: RegExp;
@@ -35,11 +40,15 @@ export interface UploadStepProps {
   progress: UploadProgress | null;
   busyLabel?: string;
   error: string | null;
-  /** The last upload failed on existing content: the primary button retries it. */
+  /** The last upload failed: offer to retry it. */
   canRetry: boolean;
   player: PlayerSettings | null;
   pdfWarning: string | null;
+  /** A file pick uploads immediately; a URL is only selected (see `onAttachUrl`). */
   onAssetChange: (asset: SelectedAsset | null) => void;
+  /** Attach the selected YouTube / link URL now. */
+  onAttachUrl: () => void;
+  onRetry: () => void;
   onBack: () => void;
   onContinue: () => void;
 }
@@ -64,7 +73,7 @@ function formatEta(seconds: number): string {
 }
 
 export function UploadStep(props: UploadStepProps) {
-  const { asset, existingPreview, fileTypes, maxFileSizeBytes, youtubeRegex, urlDomains, busy, progress, busyLabel, error } = props;
+  const { asset, preview, fileTypes, maxFileSizeBytes, youtubeRegex, urlDomains, busy, progress, busyLabel, error } = props;
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -128,15 +137,10 @@ export function UploadStep(props: UploadStepProps) {
     pickFile(e.dataTransfer.files?.[0]);
   };
 
-  const preview: PreviewSource | null = asset
-    ? asset.kind === 'youtube'
-      ? { kind: 'youtube', videoId: asset.videoId, url: asset.url }
-      : asset.kind === 'url'
-        ? { kind: 'link', url: asset.url }
-        : { kind: 'media', url: asset.objectUrl, mimeType: asset.mimeType, name: asset.file.name }
-    : existingPreview;
+  const urlPending = !!asset && asset.kind !== 'file' && !props.uploaded;
 
-  const percent = progress && progress.total > 0 ? Math.round((progress.loaded / progress.total) * 100) : null;
+  // Never show 100% while the upload is still running; the panel switches to "Finishing…" at the end.
+  const percent = progress && progress.total > 0 ? Math.min(99, Math.floor((progress.loaded / progress.total) * 100)) : null;
 
   return (
     <Box>
@@ -184,12 +188,17 @@ export function UploadStep(props: UploadStepProps) {
             <FileUploadOutlined sx={{ fontSize: 44, color: '#5f6b7a', mb: 1.5 }} />
             <Typography sx={{ fontSize: 18, fontWeight: 500, mb: 1 }}>Drag a file here or click to browse</Typography>
             <Typography sx={{ color: 'text.secondary', fontSize: 15 }}>Supported formats: {formats}</Typography>
-            <Typography sx={{ color: 'text.secondary', fontSize: 13, mt: 0.5 }}>Maximum file size: {formatBytes(maxFileSizeBytes)}</Typography>
+            {Number.isFinite(maxFileSizeBytes) && (
+              <Typography sx={{ color: 'text.secondary', fontSize: 13, mt: 0.5 }}>Maximum file size: {formatBytes(maxFileSizeBytes)}</Typography>
+            )}
+            <Typography sx={{ color: 'text.secondary', fontSize: 13, mt: 0.5 }}>The file is uploaded as soon as you drop it.</Typography>
             {asset?.kind === 'file' && (
               <Chip
                 sx={{ mt: 2, maxWidth: '100%' }}
-                label={`${asset.file.name} · ${formatBytes(asset.file.size)}`}
-                onDelete={busy ? undefined : () => props.onAssetChange(null)}
+                color={props.uploaded ? 'success' : 'default'}
+                variant={props.uploaded ? 'outlined' : 'filled'}
+                icon={props.uploaded ? <CheckCircleOutline /> : undefined}
+                label={`${asset.file.name} · ${formatBytes(asset.file.size)}${props.uploaded ? ' · Uploaded' : ''}`}
                 onClick={(e) => e.stopPropagation()}
               />
             )}
@@ -223,6 +232,9 @@ export function UploadStep(props: UploadStepProps) {
                 disabled={busy}
                 onChange={(e) => changeUrl(e.target.value)}
                 onBlur={() => setUrlTouched(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && urlPending && !busy) props.onAttachUrl();
+                }}
                 error={urlTouched && urlInvalid}
                 helperText={
                   urlTouched && urlInvalid
@@ -235,9 +247,16 @@ export function UploadStep(props: UploadStepProps) {
                   input: {
                     sx: { py: 0.5 },
                     endAdornment: urlText ? (
-                      <IconButton size="small" aria-label="Clear URL" disabled={busy} onClick={() => changeUrl('')}>
-                        <CloseIcon fontSize="small" />
-                      </IconButton>
+                      <>
+                        {urlPending && (
+                          <Button size="small" variant="contained" disableElevation disabled={busy} onClick={props.onAttachUrl} sx={{ mr: 0.5, whiteSpace: 'nowrap' }}>
+                            Attach
+                          </Button>
+                        )}
+                        <IconButton size="small" aria-label="Clear URL" disabled={busy} onClick={() => changeUrl('')}>
+                          <CloseIcon fontSize="small" />
+                        </IconButton>
+                      </>
                     ) : undefined,
                   },
                 }}
@@ -250,7 +269,11 @@ export function UploadStep(props: UploadStepProps) {
           )}
         </Box>
 
-        <PreviewPanel source={preview} player={props.player} pdfWarning={props.pdfWarning} />
+        {busy ? (
+          <UploadingPanel label={busyLabel} percent={percent} progress={progress} />
+        ) : (
+          <PreviewPanel source={preview} player={props.player} pdfWarning={props.pdfWarning} />
+        )}
       </Box>
 
       {error && (
@@ -258,28 +281,54 @@ export function UploadStep(props: UploadStepProps) {
           {error}
         </Alert>
       )}
-      {busy && (
-        <Box sx={{ mt: 3 }} aria-live="polite">
-          <Typography sx={{ fontSize: 14, color: 'text.secondary', mb: 1 }}>
-            {busyLabel}
-            {percent !== null && ` ${percent}%`}
-            {progress && ` · ${formatBytes(progress.loaded)} of ${formatBytes(progress.total)}`}
-            {progress?.etaSeconds !== undefined && ` · ${formatEta(progress.etaSeconds)}`}
-          </Typography>
-          <LinearProgress variant={percent !== null ? 'determinate' : 'indeterminate'} value={percent ?? undefined} />
-        </Box>
-      )}
-
       <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 3.5 }}>
         <Button variant="outlined" color="inherit" size="large" startIcon={<ArrowBackIcon />} onClick={props.onBack} disabled={busy}
           sx={{ borderColor: 'divider', bgcolor: '#fff' }}>
           Back
         </Button>
-        <Button variant="contained" size="large" endIcon={props.canRetry ? <ReplayIcon /> : <ArrowForwardIcon />} onClick={props.onContinue}
-          disabled={busy || (!asset && !existingPreview)}>
-          {props.canRetry ? 'Retry' : 'Continue'}
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1.5 }}>
+          {props.canRetry && (
+            <Button variant="outlined" size="large" startIcon={<ReplayIcon />} onClick={props.onRetry} disabled={busy} sx={{ bgcolor: '#fff' }}>
+              Retry upload
+            </Button>
+          )}
+          <Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} onClick={props.onContinue}
+            disabled={busy || (asset?.kind === 'file' ? !props.uploaded : !asset && !props.hasUpload)}>
+            Continue
+          </Button>
+        </Box>
       </Box>
+    </Box>
+  );
+}
+
+/** Shown in the preview area while the content is created / uploaded; the player replaces it when done. */
+function UploadingPanel({ label, percent, progress }: { label?: string; percent: number | null; progress: UploadProgress | null }) {
+  return (
+    <Box
+      aria-live="polite"
+      sx={{
+        border: '1px solid', borderColor: 'divider', borderRadius: 1.5, bgcolor: '#f8f9fb', minHeight: 380,
+        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, p: 4, textAlign: 'center',
+      }}
+    >
+      <Box sx={{ position: 'relative', display: 'inline-flex' }}>
+        <CircularProgress size={72} thickness={3.5} variant="determinate" value={100} sx={{ color: '#e3e7ec', position: 'absolute' }} />
+        <CircularProgress size={72} thickness={3.5} variant={percent !== null ? 'determinate' : 'indeterminate'} value={percent ?? undefined} />
+        {percent !== null && (
+          <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Typography sx={{ fontSize: 16, fontWeight: 600 }}>{percent}%</Typography>
+          </Box>
+        )}
+      </Box>
+      <Typography sx={{ fontWeight: 500 }}>{label ?? 'Uploading…'}</Typography>
+      {progress && (
+        <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+          {formatBytes(progress.loaded)} of {formatBytes(progress.total)}
+          {progress.etaSeconds !== undefined && ` · ${formatEta(progress.etaSeconds)}`}
+        </Typography>
+      )}
+      <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>The preview will appear when the upload is complete.</Typography>
     </Box>
   );
 }

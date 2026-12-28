@@ -15,7 +15,7 @@ const READ_FIELDS = [
   'assets', 'assetsMap', 'copyright', 'author', 'copyrightYear', 'origin', 'license', 'displayScore', 'courseType',
   'licenseterms', 'primaryCategory', 'additionalCategories', 'maxAttempts', 'verticals', 'programs', 'subDomain',
   'targetAgeGroup', 'primaryUser', 'contentLanguage', 'program', 'url', 'access', 'subtopic', 'subTopic',
-  'resource', 'posterImage', 'appicon', 'department', 'englishName',
+  'resource', 'posterImage', 'appicon', 'department', 'englishName', 'streamingUrl', 'previewUrl', 'size',
 ].join(',');
 
 export interface WriteResult {

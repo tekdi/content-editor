@@ -87,7 +87,12 @@ export interface SingleContentEditorConfig {
   /** Name given to a newly created content before the user types a title. Defaults to `Untitled Content`. */
   defaultContentName?: string;
 
-  /** Open an existing content (skips to the Metadata step). */
+  /**
+   * Open an existing content (`do_…`) straight on the Metadata step, with its saved values. The Content type
+   * and Upload steps are hidden. Draft content is editable; any other status (e.g. Review) is read-only.
+   */
+  do_id?: string;
+  /** Alias of `do_id`. */
   identifier?: string;
 
   // ---- Upload step ----
@@ -107,7 +112,7 @@ export interface SingleContentEditorConfig {
   cloudStorage?: { provider?: string; presigned_headers?: Record<string, string> };
   /**
    * Upload files through the portal's S3 multipart proxy (`/api/multipart-upload/*`, 5 MB parts), like the
-   * old editor. Default: on when `cloudStorage.provider` is `aws`. `false` = PUT straight to the presigned URL.
+   * old editor. Default: `true` (every file upload). `false` = PUT straight to the presigned URL.
    */
   multipartUpload?: boolean | { basePath?: string; chunkSizeMB?: number };
   /** Non-YouTube domains whose links are accepted as `text/x-url`. YouTube is always accepted. Default none. */
@@ -126,21 +131,34 @@ export interface SingleContentEditorConfig {
   // ---- Metadata step ----
   /** Overrides the `form/read` request body. Defaults to the content review form for `framework` / `channel`. */
   formRequest?: FormReadRequest;
-  /** Field codes rendered under "Basic Information", in this order; the rest go under "Details" (form order). */
+  /**
+   * Field codes rendered first under "Basic Information", in this order. Other plain fields (text, keywords,
+   * file…) follow in form order; dropdowns and framework fields go under "Taxonomy".
+   */
   basicInfoFields?: string[];
+  /** Taxonomy fields shown first, full width, above the two-column grid. Default `["program"]`. */
+  taxonomyLeadFields?: string[];
+  /** Label overrides by field code. Default `{ appicon: "Thumbnail" }`. */
+  fieldLabels?: Record<string, string>;
   /** Field codes rendered with the rich-text (B / I / U / lists / link) editor. Defaults to `["description"]`. */
   richTextFields?: string[];
   /**
-   * Dependent dropdowns. `mode`: options when several parent values are selected — `intersection` (old editor,
-   * default) or `union`. `clearDependents`: empty child fields whenever a parent changes (old editor, default true).
+   * Dependent dropdowns. `mode`: options when several parent values are selected — `union` (default: the
+   * terms of every selected value) or `intersection` (old editor: only terms common to all).
+   * `clearDependents`: empty child fields, down the chain, whenever a parent changes (default true).
    */
   cascade?: { mode?: 'intersection' | 'union'; clearDependents?: boolean };
   /** Suggest keywords from `vocabulary/v3/term/suggest` while typing (3+ chars). Default false (500 on QA). */
   keywordSuggest?: boolean;
   /** Banner over a PDF preview. Default "Please review all the pages in this PDF." `false` hides it. */
   pdfReviewWarning?: string | false;
-  /** Sunbird content player for H5P / EPUB / HTML ZIP preview. `false` disables it. */
-  player?: false | { previewUrl?: string; previewConfig?: Record<string, unknown> };
+  /**
+   * Content player (content-player-v2) used to preview uploaded content: PDF, video, audio, EPUB,
+   * H5P, HTML ZIP, YouTube. `url` defaults to `{base_url}/sbplayer/libs/content-player-v2/index.html`.
+   * The page is scripted (`setData`), so it must be on the same origin as the page hosting the editor.
+   * `config` is passed as the Sunbird player `config` block. `false` disables it (browser preview only).
+   */
+  player?: false | { url?: string; config?: Record<string, unknown> };
   /**
    * "Limited sharing" (unlisted publish) next to Send for Review. Off by default — the old `/action` endpoint
    * answers 500 on QA. `true` uses it; `{ url }` points elsewhere (`{id}` is replaced), e.g. the middleware endpoint.
@@ -220,6 +238,8 @@ export interface ContentRecord {
   mimeType?: string;
   primaryCategory?: string;
   artifactUrl?: string;
+  /** Extracted package URL for H5P / HTML ZIP, set by the server after upload. */
+  streamingUrl?: string;
   [key: string]: unknown;
 }
 

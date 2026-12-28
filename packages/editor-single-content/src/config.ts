@@ -31,16 +31,19 @@ export const DEFAULT_YOUTUBE_REGEX =
 export const DEFAULT_BASIC_INFO_FIELDS = ['name', 'description', 'englishName', 'keywords', 'appicon'];
 export const DEFAULT_RICH_TEXT_FIELDS = ['description'];
 export const DEFAULT_CONTENT_NAME = 'Untitled Content';
-export const DEFAULT_MAX_FILE_MB = 150;
 export const DEFAULT_H5P_GUIDELINES = '/content-plugins/org.ekstep.uploadcontent-1.6/assets/h5pcontentguidelines.pdf';
 export const DEFAULT_PDF_WARNING = 'Please review all the pages in this PDF.';
 
-/** The old editor's `window.config.previewConfig`. */
-export const DEFAULT_PREVIEW_CONFIG: Record<string, unknown> = {
-  repos: ['/sunbird-plugins/renderer'],
-  plugins: [{ id: 'org.sunbird.player.endpage', ver: 1.1, type: 'plugin' }],
+/** content-player-v2, as deployed by the players MFE (`/sbplayer`). */
+export const DEFAULT_PLAYER_PATH = 'sbplayer/libs/content-player-v2/index.html';
+
+/** Sunbird `config` block for the preview: no end page, no exit / share / download. */
+export const DEFAULT_PLAYER_CONFIG: Record<string, unknown> = {
   showEndPage: false,
+  showStartPage: true,
   overlay: { showUser: false },
+  plugins: [],
+  sideMenu: { showShare: false, showDownload: false, showExit: false, showPrint: false, showReplay: true },
 };
 
 /** Normalized config: aliases resolved, defaults applied. Components read only this shape. */
@@ -76,11 +79,13 @@ export interface ResolvedConfig {
   licenseConsentText?: string;
   formRequest: FormReadRequest;
   basicInfoFields: string[];
+  taxonomyLeadFields: string[];
+  fieldLabels: Record<string, string>;
   richTextFields: string[];
   cascade: { mode: 'intersection' | 'union'; clearDependents: boolean };
   keywordSuggest: boolean;
   pdfWarning: string | null;
-  player: { previewUrl: string; previewConfig: Record<string, unknown> } | null;
+  player: { url: string; config: Record<string, unknown> } | null;
   limitedSharingUrl: string | null;
   telemetry: { url: string; pdata: { id: string; ver: string; pid: string } } | null;
   appIconMaxSizeBytes: number;
@@ -119,7 +124,8 @@ export function resolveConfig(config: SingleContentEditorConfig): ResolvedConfig
   const prefix = (path: string) => (/^https?:\/\//i.test(path) ? path : `${baseUrl}/${path.replace(/^\/+/, '')}`);
 
   const storageProvider = (config.cloudStorage?.provider ?? 'aws').toLowerCase();
-  const multipartOpt = config.multipartUpload ?? storageProvider === 'aws';
+  // On by default for every upload; only `multipartUpload: false` switches to a single PUT.
+  const multipartOpt = config.multipartUpload ?? true;
   const multipart =
     multipartOpt === false
       ? null
@@ -162,7 +168,7 @@ export function resolveConfig(config: SingleContentEditorConfig): ResolvedConfig
     contentType: config.contentType ?? 'Resource',
     resourceType: config.resourceType ?? 'Learn',
     defaultContentName: config.defaultContentName ?? DEFAULT_CONTENT_NAME,
-    identifier: config.identifier || undefined,
+    identifier: config.do_id || config.identifier || undefined,
     youtubeRegex: compileRegex(config.youtubeUrlRegex),
     urlDomains: (config.extContWhitelistedDomains ?? [])
       .map((d) => d.trim().toLowerCase().replace(/^www\./, ''))
@@ -171,7 +177,10 @@ export function resolveConfig(config: SingleContentEditorConfig): ResolvedConfig
     fileTypes,
     maxFileSizeBytes: largeFile.enabled
       ? largeFile.maxSizeBytes
-      : (config.maxFileSizeMB && config.maxFileSizeMB > 0 ? config.maxFileSizeMB : DEFAULT_MAX_FILE_MB) * MB,
+      : // No limit by default: files go up in 5 MB multipart chunks.
+        config.maxFileSizeMB && config.maxFileSizeMB > 0
+        ? config.maxFileSizeMB * MB
+        : Infinity,
     largeFile,
     storageProvider,
     presignedHeaders:
@@ -191,9 +200,11 @@ export function resolveConfig(config: SingleContentEditorConfig): ResolvedConfig
       editMode: true,
     },
     basicInfoFields: config.basicInfoFields ?? DEFAULT_BASIC_INFO_FIELDS,
+    taxonomyLeadFields: config.taxonomyLeadFields ?? ['program'],
+    fieldLabels: { appicon: 'Thumbnail', ...(config.fieldLabels ?? {}) },
     richTextFields: config.richTextFields ?? DEFAULT_RICH_TEXT_FIELDS,
     cascade: {
-      mode: config.cascade?.mode === 'union' ? 'union' : 'intersection',
+      mode: config.cascade?.mode === 'intersection' ? 'intersection' : 'union',
       clearDependents: config.cascade?.clearDependents !== false,
     },
     keywordSuggest: config.keywordSuggest === true,
@@ -202,8 +213,8 @@ export function resolveConfig(config: SingleContentEditorConfig): ResolvedConfig
       player === false
         ? null
         : {
-            previewUrl: prefix(player?.previewUrl ?? '/content/preview/preview.html'),
-            previewConfig: player?.previewConfig ?? DEFAULT_PREVIEW_CONFIG,
+            url: prefix(player?.url ?? DEFAULT_PLAYER_PATH),
+            config: { ...DEFAULT_PLAYER_CONFIG, ...(player?.config ?? {}) },
           },
     limitedSharingUrl: !limited
       ? null

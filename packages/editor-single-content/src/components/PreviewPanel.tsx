@@ -1,23 +1,27 @@
-import { useRef, useState } from 'react';
-import { Alert, Box, Link, Typography } from '@mui/material';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Box, CircularProgress, Link, Typography } from '@mui/material';
 import InsertDriveFileOutlined from '@mui/icons-material/InsertDriveFileOutlined';
 import LinkIcon from '@mui/icons-material/Link';
 import type { ContentRecord } from '../types';
 import { previewKind } from '../utils/files';
 import { youtubeEmbedUrl } from '../utils/youtube';
 
-/** What to preview: a local file (object URL), a YouTube video, a link, or uploaded content in the Sunbird player. */
+/**
+ * What to preview: a local file (object URL), a YouTube video, a link, or uploaded content in
+ * content-player-v2. `fallback` is shown when the player can't be used (disabled / cross-origin).
+ */
 export type PreviewSource =
   | { kind: 'youtube'; videoId: string; url: string }
   | { kind: 'link'; url: string }
   | { kind: 'media'; url: string; mimeType: string; name: string }
-  | { kind: 'player'; content: ContentRecord; name: string };
+  | { kind: 'player'; content: ContentRecord; name: string; fallback?: PreviewSource | null }
+  | { kind: 'pending'; title: string; subtitle: string };
 
-/** What the Sunbird player needs — mirrors the old editor's `initializePreview` call. */
+/** What content-player-v2 needs (its `index.html` exposes `setData(sunbirdPlayerConfig)`). */
 export interface PlayerSettings {
-  previewUrl: string;
-  previewConfig: Record<string, unknown>;
-  context: { channel?: string; uid?: string; pdata: { id: string; ver: string; pid: string } };
+  url: string;
+  config: Record<string, unknown>;
+  context: { channel?: string; uid?: string; userName?: string; pdata: { id: string; ver: string; pid: string } };
 }
 
 export interface PreviewPanelProps {
@@ -29,7 +33,8 @@ export interface PreviewPanelProps {
 }
 
 export function PreviewPanel({ source, minHeight = 380, player, pdfWarning }: PreviewPanelProps) {
-  const isPdf = source?.kind === 'media' ? previewKind(source.mimeType) === 'pdf' : source?.kind === 'player' && source.content.mimeType === 'application/pdf';
+  const isPdf =
+    source?.kind === 'media' ? previewKind(source.mimeType) === 'pdf' : source?.kind === 'player' && source.content.mimeType === 'application/pdf';
   return (
     <Box>
       {isPdf && pdfWarning && (
@@ -76,6 +81,8 @@ function PreviewBody({ source, minHeight, player }: { source: PreviewSource | nu
     );
   }
 
+  if (source.kind === 'pending') return <Placeholder title={source.title} subtitle={source.subtitle} />;
+
   if (source.kind === 'link') {
     // Most sites refuse to be framed (X-Frame-Options), so show the link instead of an iframe.
     return (
@@ -88,8 +95,21 @@ function PreviewBody({ source, minHeight, player }: { source: PreviewSource | nu
   }
 
   if (source.kind === 'player') {
-    if (player) return <SunbirdPlayer content={source.content} settings={player} minHeight={minHeight} name={source.name} />;
-    return <Placeholder title={`Preview: ${source.name}`} subtitle="Inline preview isn't available for this format." />;
+    const fallback = source.fallback ? <PreviewBody source={source.fallback} minHeight={minHeight} player={null} /> : null;
+    if (player) {
+      return (
+        <ContentPlayer
+          // A new upload (new artifact) remounts the player.
+          key={`${source.content.identifier}:${source.content.artifactUrl ?? ''}:${source.content.streamingUrl ?? ''}`}
+          content={source.content}
+          settings={player}
+          minHeight={minHeight}
+          name={source.name}
+          fallback={fallback}
+        />
+      );
+    }
+    return fallback ?? <Placeholder title={`Preview: ${source.name}`} subtitle="Inline preview isn't available for this format." />;
   }
 
   switch (previewKind(source.mimeType)) {
@@ -109,53 +129,149 @@ function PreviewBody({ source, minHeight, player }: { source: PreviewSource | nu
   }
 }
 
-type PlayerWindow = Window & { initializePreview?: (cfg: unknown) => void };
+type PlayerWindow = Window & { setData?: (cfg: unknown) => void };
+
+/** Sunbird player config for content-player-v2, as the players MFE builds it. */
+function buildPlayerConfig(content: ContentRecord, settings: PlayerSettings) {
+  const { body: _body, stageIcons: _icons, ...metadata } = content;
+  const [firstName = 'Guest', ...rest] = (settings.context.userName ?? '').trim().split(/\s+/).filter(Boolean);
+  const channel = settings.context.channel ?? '';
+  return {
+    context: {
+      mode: 'play',
+      partner: [],
+      pdata: settings.context.pdata,
+      contentId: content.identifier,
+      sid: '',
+      uid: settings.context.uid ?? '',
+      channel,
+      tags: channel ? [channel] : [],
+      did: '',
+      contextRollup: channel ? { l1: channel } : {},
+      objectRollup: {},
+      userData: { firstName, lastName: rest.join(' ') || 'User' },
+      host: '',
+      endpoint: '/v1/telemetry',
+    },
+    config: settings.config,
+    metadata,
+    data: {},
+  };
+}
+
+/** The player's own back button and Exit leave the page; hide them (same as the players MFE preview). */
+const HIDE_EXIT_CSS = '[aria-label="Go back"], [aria-label="Menu"] { display: none !important; }';
 
 /**
- * The portal's Sunbird content player (`/content/preview/preview.html?webview=true`), initialised the
- * way the old editor does it. It must be same-origin to be scripted; otherwise a message is shown.
+ * content-player-v2 (`/sbplayer/libs/content-player-v2/index.html`) in an iframe, fed with
+ * `setData(config)` on load. It plays PDF, video, audio, EPUB, H5P, HTML ZIP and YouTube.
+ * The iframe must be same-origin to be scripted; otherwise `fallback` (or a download link) is shown.
  */
-function SunbirdPlayer({ content, settings, minHeight, name }: { content: ContentRecord; settings: PlayerSettings; minHeight: number; name: string }) {
+function ContentPlayer({
+  content,
+  settings,
+  minHeight,
+  name,
+  fallback,
+}: {
+  content: ContentRecord;
+  settings: PlayerSettings;
+  minHeight: number;
+  name: string;
+  fallback: React.ReactNode;
+}) {
   const ref = useRef<HTMLIFrameElement>(null);
-  const [failed, setFailed] = useState(false);
-  const src = `${settings.previewUrl}${settings.previewUrl.includes('?') ? '&' : '?'}webview=true`;
+  const [state, setState] = useState<'loading' | 'ready' | { error: string }>('loading');
+
+  // Player events arrive as postMessage from the iframe.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== ref.current?.contentWindow) return;
+      const { type, detail } = (event.data ?? {}) as { type?: string; detail?: { message?: string } };
+      if (type === 'player:ready' || type === 'player:start') setState('ready');
+      if (type === 'player:error') setState({ error: detail?.message || 'The content could not be played.' });
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  const hideExitControls = (doc: Document) => {
+    let tries = 0;
+    const tick = () => {
+      const shadow = (doc.getElementById('player') as (HTMLElement & { shadowRoot: ShadowRoot | null }) | null)?.shadowRoot;
+      if (!shadow) {
+        if (++tries < 100) setTimeout(tick, 100);
+        return;
+      }
+      if (!shadow.getElementById('sce-hide-exit')) {
+        const style = doc.createElement('style');
+        style.id = 'sce-hide-exit';
+        style.textContent = HIDE_EXIT_CSS;
+        shadow.appendChild(style);
+      }
+    };
+    tick();
+  };
 
   const init = () => {
     try {
       const win = ref.current?.contentWindow as PlayerWindow | null;
-      if (!win?.initializePreview) throw new Error('player not available');
-      const { body: _body, stageIcons: _icons, ...metadata } = content;
-      win.initializePreview({
-        context: {
-          mode: 'edit',
-          contentId: content.identifier,
-          sid: '',
-          uid: settings.context.uid ?? '',
-          channel: settings.context.channel ?? '',
-          pdata: settings.context.pdata,
-          app: [],
-          dims: [],
-          partner: [],
-        },
-        config: settings.previewConfig,
-        metadata,
-        data: {},
-      });
+      if (typeof win?.setData !== 'function') throw new Error('setData not found');
+      win.setData(buildPlayerConfig(content, settings));
+      if (ref.current?.contentDocument) hideExitControls(ref.current.contentDocument);
+      // Some renderers never send player:ready; stop the spinner anyway.
+      setTimeout(() => setState((s) => (s === 'loading' ? 'ready' : s)), 4000);
     } catch {
-      setFailed(true);
+      // Cross-origin player page, or not the content-player-v2 page.
+      setState({ error: 'unavailable' });
     }
   };
 
-  if (failed) {
+  if (typeof state === 'object' && state.error === 'unavailable') {
+    if (fallback) return <>{fallback}</>;
     return (
       <Placeholder
         title={`Preview: ${name}`}
-        subtitle={content.artifactUrl ? <Link href={content.artifactUrl} target="_blank" rel="noopener noreferrer">Download the uploaded file</Link> : "The content player couldn't be loaded here."}
+        subtitle={
+          content.artifactUrl ? (
+            <Link href={content.artifactUrl} target="_blank" rel="noopener noreferrer">Open the uploaded file</Link>
+          ) : (
+            "The content player couldn't be loaded here."
+          )
+        }
       />
     );
   }
+
+  const height = Math.max(minHeight, 460);
   return (
-    <Box component="iframe" ref={ref} title={`Preview: ${name}`} src={src} onLoad={init}
-      allow="autoplay; fullscreen" sx={{ border: 0, width: '100%', minHeight: Math.max(minHeight, 420) }} />
+    <Box sx={{ position: 'relative', width: '100%', minHeight: height }}>
+      <Box
+        component="iframe"
+        ref={ref}
+        title={`Preview: ${name}`}
+        src={settings.url}
+        onLoad={init}
+        allow="autoplay; fullscreen; encrypted-media"
+        allowFullScreen
+        sx={{ border: 0, width: '100%', height, display: 'block' }}
+      />
+      {state === 'loading' && (
+        <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#f8f9fb' }}>
+          <CircularProgress size={32} />
+        </Box>
+      )}
+      {typeof state === 'object' && (
+        <Alert severity="error" sx={{ position: 'absolute', left: 12, right: 12, bottom: 12 }}>
+          {state.error}
+          {content.artifactUrl && (
+            <>
+              {' '}
+              <Link href={content.artifactUrl} target="_blank" rel="noopener noreferrer">Open the uploaded file</Link>
+            </>
+          )}
+        </Alert>
+      )}
+    </Box>
   );
 }

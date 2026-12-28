@@ -152,7 +152,7 @@ const shellConfig: ShellManageConfig =
 // <single-content-editor>: '/qa-lap' → demo dev proxy → https://qa-lap.prathamdigital.org (sends the authToken cookie). Token/tenant come from the sidebar (localStorage.token / tenantId).
 const singleContentConfig: SingleContentEditorConfig = {
   base_url: '/qa-lap',
-  brandLogo: '',
+  brandLogo: 'https://qa-plp.prathamdigital.org/_next/image?url=%2F_next%2Fstatic%2Fmedia%2FPratham_Logo.4f511896.png&w=256&q=75',
   channel: 'scp-channel',
   framework: 'pos-framework',
   userId: '254f58a3-3638-40e6-9921-7c4035ac7965',
@@ -163,7 +163,7 @@ const singleContentConfig: SingleContentEditorConfig = {
     { name: 'Interactive', value: 'Interactive', MUIicon: 'SportsEsportsOutlined', Description: 'H5P, HTML ZIP, interactive exercises' },
     { name: 'Activity', value: 'Activity', MUIicon: 'EditOutlined', Description: 'Worksheets, exercises, hands-on tasks' },
   ],
-  theme: { primary: '#0e5a84' },
+  theme: { primary: '#FDBE16' },
 };
 
 type AnyConfig = EditorWrapperConfig | ShellManageConfig | SingleContentEditorConfig;

@@ -12,6 +12,9 @@ export function keyPathFromPresignedUrl(presignedUrl: string): string {
   return decodeURIComponent(path);
 }
 
+/** Share of a part's progress credited while it is still being sent (the rest when S3 confirms it). */
+const IN_FLIGHT_WEIGHT = 0.5;
+
 /**
  * The old editor's S3 upload: the presigned URL is not PUT directly; its key is uploaded in
  * 5 MB parts through the portal (`/api/multipart-upload/*`), which talks to S3 server-side.
@@ -60,7 +63,9 @@ export async function multipartUpload(
             UploadId: uploadId,
             ContentLength: String(chunk.size),
           },
-          { withApiHeaders: true, onProgress: (loaded) => onProgress?.(done + loaded, total) }
+          // Bytes reaching the portal are only half the trip: it still forwards the part to S3.
+          // Count a part fully only once the portal confirms it, so 100% isn't shown early.
+          { withApiHeaders: true, onProgress: (loaded) => onProgress?.(done + loaded * IN_FLIGHT_WEIGHT, total) }
         );
         etag = res?.response?.ETag;
         if (!etag) lastError = new ApiError(`Storage returned no ETag for part ${partNumber}`);

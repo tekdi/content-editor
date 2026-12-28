@@ -9,6 +9,9 @@ import { BaseReactElement } from './BaseReactElement';
  */
 export class SingleContentEditorElement extends BaseReactElement {
   protected renderView(config: SingleContentEditorConfig) {
-    return React.createElement(SingleContentEditorView, { config, emit: this.emit });
+    // Keyed by the content id: a config with a different `do_id` (or none) starts a fresh editor
+    // instead of keeping the previous step/state — e.g. a host swapping config on the same element.
+    const key = config.do_id || config.identifier || 'new';
+    return React.createElement(SingleContentEditorView, { key, config, emit: this.emit });
   }
 }

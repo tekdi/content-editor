@@ -80,6 +80,17 @@ function rangeOptions(field: FormField): Option[] | null {
   });
 }
 
+/**
+ * Taxonomy field: a dropdown, a framework category, or part of a dependency chain (domain → subDomain →
+ * subject). Everything else (title, description, keywords, thumbnail…) is basic information.
+ */
+export function isTaxonomyField(field: FormField, fields: FormField[], framework: Framework | null): boolean {
+  if (field.inputType === 'select' || field.inputType === 'multiselect' || field.inputType === 'dropdown') return true;
+  if (framework?.categories.some((c) => c.code === field.code)) return true;
+  if (field.depends?.length) return true;
+  return fields.some((f) => f.depends?.includes(field.code));
+}
+
 function categoryTerms(framework: Framework | null, code: string): FrameworkTerm[] | null {
   const category = framework?.categories.find((c) => c.code === code);
   return category?.terms ? [...category.terms].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)) : null;
@@ -96,8 +107,8 @@ function categoryIndex(framework: Framework | null, code: string): number {
  *   the selected values of every field that lists this one in its `depends`. When several
  *   parents are set (domain and subDomain both narrow subject), the most specific one
  *   — the highest framework category index — decides. With several values selected in that
- *   parent, `intersection` (old editor) keeps only terms associated with all of them; `union`
- *   keeps terms associated with any.
+ *   parent, `union` (default) offers terms associated with any of them; `intersection` (old editor)
+ *   keeps only terms associated with all of them.
  * Values are term names: that is what the content stores (e.g. `domain: ["Learning for School"]`).
  */
 export function fieldOptions(
@@ -105,7 +116,7 @@ export function fieldOptions(
   fields: FormField[],
   values: FormValues,
   framework: Framework | null,
-  cascade: CascadeOptions = { mode: 'intersection', clearDependents: true }
+  cascade: CascadeOptions = { mode: 'union', clearDependents: true }
 ): Option[] {
   const fromRange = rangeOptions(field);
   if (fromRange) return fromRange;
@@ -158,7 +169,7 @@ export function applyChange(
   values: FormValues,
   fields: FormField[],
   framework: Framework | null,
-  cascade: CascadeOptions = { mode: 'intersection', clearDependents: true }
+  cascade: CascadeOptions = { mode: 'union', clearDependents: true }
 ): FormValues {
   const next: FormValues = { ...values, [code]: value };
   if (cascade.clearDependents && JSON.stringify(values[code]) !== JSON.stringify(value)) {

@@ -3,7 +3,7 @@
 `<single-content-editor>` is a web component for creating a single piece of content in three steps:
 
 1. **Content Type**: one card per entry in `primaryCategories`.
-2. **Upload**: drag and drop a file, or paste a YouTube URL. A preview is shown on the right.
+2. **Upload**: drop or choose a file and it is uploaded straight away (the content is created on the first upload), then played on the right in content-player-v2. A YouTube URL is attached with **Attach** (or Enter).
 3. **Metadata**: a form built from `form/read`. Dependent dropdowns (domain → subDomain → subject) are driven by `framework/read`. The footer has **Save as Draft** and **Send for Review**.
 
 The component renders inside a shadow root, so host CSS does not leak in and its CSS does not leak out. It works in any page: plain HTML, React, Angular, Next.js, and others.
@@ -65,18 +65,18 @@ Defaults match the old Sunbird generic editor on Pratham (see `live_old_editor.m
 
 | Key | Required | Default | Notes |
 | --- | --- | --- | --- |
-| `base_url` | yes | — | Portal origin. Use `''` for the same origin. `baseurl` is also accepted. `/action/*`, `/api/*`, `/content/preview` and `/app/telemetry` are all called on it. |
+| `base_url` | yes | — | Portal origin. Use `''` for the same origin. `baseurl` is also accepted. `/action/*`, `/api/*`, `/sbplayer/libs/content-player-v2/` and `/app/telemetry` are all called on it. |
 | `primaryCategories` | yes | — | `{ name, value, MUIicon, Description, allowedFileTypes? }`. `value` is sent as `primaryCategory`. |
 | `userId` | for create/save | — | Sent as `createdBy`, `lastUpdatedBy`, `lastPublishedBy` and the lock owner. |
 | `userName` | for create | — | Sent as `creator` and in the lock's `creatorInfo`. |
 | `channel` | for create | `/api/tenantConfig` → `CHANNEL_ID` | Sent as `channel` on create and `X-Channel-Id` on every call. Used as the default for `createdFor`, `organisation` and `copyright`. |
 | `framework` | for create | `/api/tenantConfig` → `CONTENT_FRAMEWORK` | If `channel` or `framework` is missing, the tenant config is read (tenant id from `tenantId`, `localStorage.tenantId` or the `tenantId` cookie). |
 | `brandLogo` | | — | Shown to the left of the stepper. |
-| `identifier` | | — | Opens an existing content directly on the Metadata step. |
+| `do_id` | | — | Opens an existing content (`do_…`) directly on the Metadata step with its saved values; the Content type / Upload steps are hidden. Draft content is editable. Any other status is read-only with a banner (Review: "This content is in review…"), and Save / Send for Review are replaced by Close. `identifier` is an alias. |
 | **Upload** | | | |
 | `fileTypes` | | PDF, MP4, WebM, MP3, WAV, EPUB, H5P, HTML ZIP | `{ extension, mimeType, label?, uploadContentType? }[]`. As in the old editor, `wav` is sent as `audio/mp3`, and H5P/ZIP go to storage as `application/octet-stream`. |
-| `maxFileSizeMB` | | `150` | |
-| `multipartUpload` | | on when `cloudStorage.provider` is `aws` | Uploads through the portal's `/api/multipart-upload/*` in 5 MB parts, like the old editor. `false` = PUT straight to the presigned URL. `{ basePath, chunkSizeMB }` to change it. |
+| `maxFileSizeMB` | | no limit | Optional size cap. Files are uploaded in 5 MB chunks, so no limit is needed; when set, it is checked and shown under the drop zone. |
+| `multipartUpload` | | `true` | Uploads through the portal's `/api/multipart-upload/*` in 5 MB parts, like the old editor. `false` = PUT straight to the presigned URL. `{ basePath, chunkSizeMB }` to change it. |
 | `cloudStorage` | | `{ provider: "aws", presigned_headers: { "x-amz-acl": "private" } }` | `presigned_headers` is used only by the direct PUT. For `provider: "azure"`, the default header is `x-ms-blob-type: BlockBlob`. |
 | `archiveStatusPollMinutes` | | `10` | When attaching an H5P/HTML ZIP times out, `/api/content-upload/get-status` is polled every 20 s for this long. |
 | `largeFileUpload` | | off | `{ enabled, maxSizeGB = 15, allowedFileTypes = ["mp4","webm"] }`. Video only; the URL field is hidden; shows progress, ETA and Retry. |
@@ -87,13 +87,15 @@ Defaults match the old Sunbird generic editor on Pratham (see `live_old_editor.m
 | `licenseConsentText` | | — | Text shown under the upload area (the old editor showed a CC license notice). |
 | **Metadata** | | | |
 | `formRequest` | | content review form (`popup`, `editMode` set) | The body of `form/read`. |
-| `basicInfoFields` | | `name, description, englishName, keywords, appicon` | Fields shown under "Basic Information", in this order. All other fields go under "Details". |
+| `basicInfoFields` | | `name, description, englishName, keywords, appicon` | Shown first under **Basic Information**, in this order; other plain fields (text, keywords, file) follow. Dropdowns, framework categories and dependent fields go under **Taxonomy**, in a two-column grid. |
+| `fieldLabels` | | `{ appicon: "Thumbnail" }` | Label overrides by field code. |
+| `taxonomyLeadFields` | | `["program"]` | Taxonomy fields shown first, full width, above the grid. |
 | `richTextFields` | | `["description"]` | Fields that get the B / I / U / list / link editor. |
-| `cascade` | | `{ mode: "intersection", clearDependents: true }` | Old-editor dependent dropdowns: with several parent values selected, only terms common to all of them are offered, and changing a parent empties its children. `mode: "union"` and `clearDependents: false` give the looser behaviour. |
+| `cascade` | | `{ mode: "union", clearDependents: true }` | Dependent dropdowns: with several parent values selected, the terms of every selected value are offered (`mode: "intersection"` = only terms common to all, as the old editor did). Changing a parent empties its dependent fields, down the chain; `clearDependents: false` keeps the values that are still valid. |
 | `keywordSuggest` | | `false` | Suggestions from `vocabulary/v3/term/suggest` (that endpoint returns 500 on QA). |
 | `appIconMaxSizeMB` | | `1` | App icon picker: search my/all images (10 per page, "Load more" for the next 10) or upload a JPG/PNG. Saved to the content as `appIcon`. |
 | `pdfReviewWarning` | | "Please review all the pages in this PDF." | `false` hides it. |
-| `player` | | `{ previewUrl: "/content/preview/preview.html" }` | Sunbird player for H5P / EPUB / HTML ZIP previews. It must be same-origin. `false` disables it. |
+| `player` | | `{ url: "{base_url}/sbplayer/libs/content-player-v2/index.html" }` | content-player-v2 (the players MFE build), used to preview uploaded PDF, video, audio, EPUB, H5P, HTML ZIP and YouTube. The editor calls the page's `setData()`, so it must be on the same origin as the host page; otherwise a browser preview of the file is shown. `config` overrides the Sunbird `config` block (default: no end page, no exit / share / download). `false` disables it. |
 | `limitedSharing` | | off | `true` adds "Limited sharing" (unlisted publish) next to Send for Review. `{ url }` points it elsewhere (`{id}` is replaced). The old `/action/content/v3/unlisted/publish` returns 500 on QA. |
 | `telemetry` | | off | `true` sends IMPRESSION / INTERACT / ERROR to `/app/telemetry`, as the old editor did. |
 | `contentType` / `resourceType` | | `Resource` / `Learn` | Sent on create. |
@@ -135,7 +137,7 @@ Same calls, payloads and order as the old generic editor.
 | Action | Calls |
 | --- | --- |
 | Open, without `channel`/`framework` | `GET /api/tenantConfig?tenantId=…` |
-| Continue on Upload, first time | [`asset/v3/validate?field=license` if enabled] → `content/v3/create` → `lock/v1/create` → upload → `content/v3/read` |
+| File dropped / URL attached, first time | [`asset/v3/validate?field=license` if enabled] → `content/v3/create` → `lock/v1/create` → upload → `content/v3/read` |
 | Upload a YouTube URL or link | `content/v3/upload/{id}` (multipart: `fileUrl` = the URL, `mimeType` = `video/x-youtube` or `text/x-url`) |
 | Upload a file | `content/v3/upload/url/{id}` → `/api/multipart-upload/get-upload-id` → `upload-part-command` ×n (5 MB) → `completed-multipart-upload` → `content/v3/upload/{id}` (`fileUrl` = presigned URL without its query string) |
 | H5P / HTML ZIP attach times out | Poll `POST /api/content-upload/get-status` `{ contenturl }` every 20 s |

@@ -66,18 +66,32 @@ function fileNameFromUrl(url: string): string {
   }
 }
 
-/** Preview of what is attached on the server. Formats the browser can't render go to the Sunbird player. */
-function previewFromContent(content: ContentRecord | null, config: ResolvedConfig): PreviewSource | null {
+/** Browser-only preview of a picked asset (before / without the content player). */
+function localPreview(asset: SelectedAsset | null): PreviewSource | null {
+  if (!asset) return null;
+  if (asset.kind === 'youtube') return { kind: 'youtube', videoId: asset.videoId, url: asset.url };
+  if (asset.kind === 'url') return { kind: 'link', url: asset.url };
+  return { kind: 'media', url: asset.objectUrl, mimeType: asset.mimeType, name: asset.file.name };
+}
+
+/**
+ * Preview of what is attached on the server: content-player-v2 for every playable type, with a
+ * browser preview as fallback when the player can't be used. `local` (the just-uploaded file) is a
+ * better fallback than the remote URL.
+ */
+function previewFromContent(content: ContentRecord | null, config: ResolvedConfig, local?: PreviewSource | null): PreviewSource | null {
   const url = content?.artifactUrl;
   if (!url) return null;
-  if (content.mimeType === YOUTUBE_MIME_TYPE) {
-    const videoId = parseYoutubeUrl(url, config.youtubeRegex) ?? parseYoutubeUrl(url, /([A-Za-z0-9_-]{11})/);
-    return videoId ? { kind: 'youtube', videoId, url } : null;
-  }
   if (content.mimeType === URL_MIME_TYPE) return { kind: 'link', url };
   const name = fileNameFromUrl(url);
-  if (previewKind(content.mimeType) === 'other') return { kind: 'player', content, name };
-  return { kind: 'media', url, mimeType: content.mimeType ?? '', name };
+  let fallback: PreviewSource | null = local ?? null;
+  if (!fallback && content.mimeType === YOUTUBE_MIME_TYPE) {
+    const videoId = parseYoutubeUrl(url, config.youtubeRegex) ?? parseYoutubeUrl(url, /([A-Za-z0-9_-]{11})/);
+    fallback = videoId ? { kind: 'youtube', videoId, url } : null;
+  } else if (!fallback && previewKind(content.mimeType) !== 'other') {
+    fallback = { kind: 'media', url, mimeType: content.mimeType ?? '', name };
+  }
+  return { kind: 'player', content, name, fallback };
 }
 
 /** Lock refresh period, as the old editor computes it (`expiresIn` minutes / 15), kept between 1 and 30 minutes. */
@@ -267,33 +281,29 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
 
   // ---------- step 2: upload ----------
 
-  const continueFromUpload = async () => {
-    tel('INTERACT', { type: 'click', id: 'button', subtype: 'upload', target: { id: 'uploadContinue' } });
-    if (!asset) {
-      if (content?.artifactUrl) setStep('metadata');
-      else fail('URL or File is required to upload');
-      return;
-    }
-    const key = assetKey(asset);
-    if (content && key === uploadedKey) {
-      setStep('metadata');
-      return;
-    }
+  /**
+   * Creates the content (first time), takes the lock and uploads / attaches `target`.
+   * Runs as soon as a file is picked, so the uploaded content can be previewed in the player
+   * before moving on. Returns true when the asset is attached.
+   */
+  const uploadNow = async (target: SelectedAsset): Promise<boolean> => {
+    const key = assetKey(target);
+    if (content && key === uploadedKey) return true;
     if (!content) {
       const missing = missingConfig(config, 'create');
       if (missing.length) {
         fail(`Missing config to create content: ${missing.join(', ')}`);
-        return;
+        return false;
       }
     }
 
-    const mimeType = assetMimeType(asset);
+    const mimeType = assetMimeType(target);
     setStepError(null);
     let current = content;
     try {
-      if (asset.kind === 'youtube' && config.validateYoutubeLicense) {
+      if (target.kind === 'youtube' && config.validateYoutubeLicense) {
         setBusy('Checking the YouTube video…');
-        await validateYoutubeLicense(config, asset.url);
+        await validateYoutubeLicense(config, target.url);
       }
 
       if (!current) {
@@ -316,13 +326,19 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
       }
 
       const started = Date.now();
-      setBusy(asset.kind === 'file' ? 'Uploading file…' : asset.kind === 'youtube' ? 'Attaching YouTube video…' : 'Attaching link…');
-      if (asset.kind === 'file') setProgress({ loaded: 0, total: asset.file.size });
-      const uploaded = await uploadAsset(config, current.identifier, asset, {
+      setBusy(target.kind === 'file' ? 'Uploading file…' : target.kind === 'youtube' ? 'Attaching YouTube video…' : 'Attaching link…');
+      if (target.kind === 'file') setProgress({ loaded: 0, total: target.file.size });
+      const uploaded = await uploadAsset(config, current.identifier, target, {
         onProgress: (loaded, total) => {
+          // Every byte is stored; what is left (complete, attach, read) has no measurable progress.
+          if (loaded >= total) {
+            setProgress(null);
+            setBusy('Finishing upload…');
+            return;
+          }
           const elapsed = (Date.now() - started) / 1000;
           const rate = elapsed > 2 ? loaded / elapsed : 0;
-          setProgress({ loaded, total, etaSeconds: rate > 0 && loaded < total ? (total - loaded) / rate : undefined });
+          setProgress({ loaded, total, etaSeconds: rate > 0 ? (total - loaded) / rate : undefined });
         },
         onStatus: (message) => {
           setProgress(null);
@@ -330,18 +346,51 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
         },
       });
       setProgress(null);
-      setBusy('Loading content…');
+      setBusy('Loading preview…');
       const fresh = await readContent(config, current.identifier);
       setContent(fresh);
       setUploadedKey(key);
       emit('single-content:uploaded', { identifier: fresh.identifier, artifactUrl: uploaded.artifactUrl ?? fresh.artifactUrl, mimeType });
-      setStep('metadata');
+      return true;
     } catch (err) {
       fail(errorMessage(err, 'Unable to upload content!'), err);
+      return false;
     } finally {
       setBusy(null);
       setProgress(null);
     }
+  };
+
+  /** A file picked / dropped: create + upload right away, then preview it in the player. */
+  const pickAsset = (next: SelectedAsset | null) => {
+    setAsset(next);
+    setStepError(null);
+    if (next?.kind === 'file') {
+      tel('INTERACT', { type: 'click', id: 'button', subtype: 'upload', target: { id: 'fileDrop' } });
+      void uploadNow(next);
+    }
+  };
+
+  /** YouTube / link URL: attached on "Attach" (or Enter) rather than on every keystroke. */
+  const attachUrl = () => {
+    if (!asset || asset.kind === 'file') return;
+    tel('INTERACT', { type: 'click', id: 'button', subtype: 'upload', target: { id: 'attachUrl' } });
+    void uploadNow(asset);
+  };
+
+  const retryUpload = () => {
+    if (asset) void uploadNow(asset);
+  };
+
+  const continueFromUpload = async () => {
+    tel('INTERACT', { type: 'click', id: 'button', subtype: 'continue', target: { id: 'uploadContinue' } });
+    if (!asset) {
+      if (content?.artifactUrl) setStep('metadata');
+      else fail('URL or File is required to upload');
+      return;
+    }
+    // A typed URL not attached yet is attached here.
+    if (await uploadNow(asset)) setStep('metadata');
   };
 
   // ---------- step 3: metadata ----------
@@ -472,22 +521,35 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
         context: {
           channel: config.channel,
           uid: config.userId,
+          userName: config.userName,
           pdata: config.telemetry?.pdata ?? { id: 'dev.admin.portal', ver: '1.0.0', pid: 'admin-portal.singleContentEditor' },
         },
       }
     : null;
 
-  // A freshly uploaded PDF / video / audio previews from the local file; everything else from the server.
-  const localUploaded = asset?.kind === 'file' && uploadedKey === assetKey(asset) && previewKind(asset.mimeType) !== 'other';
-  const metadataPreview: PreviewSource | null =
-    localUploaded && asset?.kind === 'file'
-      ? { kind: 'media', url: asset.objectUrl, mimeType: asset.mimeType, name: asset.file.name }
-      : previewFromContent(content, config);
+  // Uploaded content plays in content-player-v2. Until the picked asset is attached, the browser previews it.
+  const assetUploaded = !!asset && uploadedKey === assetKey(asset);
+  const localFallback = asset?.kind === 'file' && previewKind(asset.mimeType) !== 'other' ? localPreview(asset) : null;
+  const serverPreview = previewFromContent(content, config, assetUploaded ? localFallback : null);
+  // Until the picked asset is uploaded there is nothing to play: the panel shows upload progress
+  // (while busy) or a prompt to attach a URL. Once uploaded, the content player takes over.
+  const uploadPreview: PreviewSource | null =
+    asset && !assetUploaded
+      ? asset.kind === 'file'
+        ? { kind: 'pending', title: asset.file.name, subtitle: stepError ? 'Upload failed. Use Retry upload to try again.' : 'Waiting to upload…' }
+        : { kind: 'pending', title: asset.kind === 'youtube' ? 'YouTube video' : 'Link', subtitle: 'Click Attach to add it and see the preview.' }
+      : serverPreview;
+  const metadataPreview = serverPreview;
+
+  // Only Draft content is editable (opened via `do_id` in Review / Live → read-only, banner shown).
+  const readOnly = !!content?.status && content.status !== 'Draft';
+  // Opened with `do_id`: straight to Metadata, no Content type / Upload steps.
+  const directEdit = !!config.identifier;
 
   const indicator: SaveIndicator = saving ? 'saving' : form.dirty ? 'dirty' : 'saved';
   const locked = !!busy || !!saving || !!done;
   const canRetry =
-    step === 'upload' && !!stepError && !!content && !!asset && assetKey(asset) !== uploadedKey && !busy;
+    step === 'upload' && !!stepError && !!asset && assetKey(asset) !== uploadedKey && !busy;
 
   let body: React.ReactNode;
   if (!configReady || initialLoad === 'loading') {
@@ -525,7 +587,9 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
     body = (
       <UploadStep
         asset={asset}
-        existingPreview={previewFromContent(content, config)}
+        preview={uploadPreview}
+        hasUpload={!!content?.artifactUrl}
+        uploaded={assetUploaded}
         fileTypes={fileTypesFor(config, category)}
         maxFileSizeBytes={config.maxFileSizeBytes}
         youtubeRegex={config.youtubeRegex}
@@ -540,7 +604,9 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
         canRetry={canRetry}
         player={player}
         pdfWarning={config.pdfWarning}
-        onAssetChange={setAsset}
+        onAssetChange={pickAsset}
+        onAttachUrl={attachUrl}
+        onRetry={retryUpload}
         onBack={() => setStep('category')}
         onContinue={continueFromUpload}
       />
@@ -561,6 +627,7 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
           disabled={!!saving}
           player={player}
           status={content?.status}
+          readOnly={readOnly}
         />
       </>
     );
@@ -571,10 +638,14 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
   return (
     <Box ref={rootRef} sx={{ color: 'text.primary', minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ flex: 1, px: { xs: 2, sm: 4.5 }, pt: 3, pb: 4 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, mb: 3.5, flexWrap: 'wrap' }}>
-          {config.brandLogo && <Box component="img" src={config.brandLogo} alt="" sx={{ height: 32, maxWidth: 160, objectFit: 'contain' }} />}
-          <Stepper active={step} onStepClick={locked || initialLoad !== 'done' || !configReady ? null : setStep} />
-        </Box>
+        {(config.brandLogo || !directEdit) && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, mb: 3.5, flexWrap: 'wrap' }}>
+            {config.brandLogo && <Box component="img" src={config.brandLogo} alt="" sx={{ height: 32, maxWidth: 160, objectFit: 'contain' }} />}
+            {!directEdit && (
+              <Stepper active={step} onStepClick={locked || initialLoad !== 'done' || !configReady ? null : setStep} />
+            )}
+          </Box>
+        )}
         {lockWarning && (
           <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setLockWarning(null)}>
             {lockWarning}
@@ -601,9 +672,10 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
           }}
         >
           <Button color="inherit" size="large" onClick={cancel} disabled={!!saving}>
-            Cancel
+            {readOnly ? 'Close' : 'Cancel'}
           </Button>
           <Box sx={{ flex: 1 }} />
+          {!readOnly && (<>
           <Button variant="outlined" color="inherit" size="large" onClick={saveDraft} disabled={!form.dirty || !!saving}
             sx={{ borderColor: 'divider' }}>
             {saving === 'draft' ? 'Saving…' : 'Save as Draft'}
@@ -627,6 +699,7 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
             anchorOrigin={{ vertical: 'top', horizontal: 'right' }} transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
             <MenuItem onClick={() => { setShareMenu(null); setShareConfirm(true); }}>Limited sharing</MenuItem>
           </Menu>
+          </>)}
         </Box>
       )}
 

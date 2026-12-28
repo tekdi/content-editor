@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Autocomplete, Box, Button, Checkbox, Chip, TextField, Tooltip, Typography } from '@mui/material';
+import { Autocomplete, Box, ButtonBase, Checkbox, Chip, IconButton, TextField, Tooltip, Typography } from '@mui/material';
+import { alpha } from '@mui/material/styles';
+import CloseIcon from '@mui/icons-material/Close';
+import FileUploadOutlined from '@mui/icons-material/FileUploadOutlined';
+import ImageOutlined from '@mui/icons-material/ImageOutlined';
 import HelpOutline from '@mui/icons-material/HelpOutline';
-import AddPhotoAlternateOutlined from '@mui/icons-material/AddPhotoAlternateOutlined';
 import { suggestKeywords } from '../api/misc';
 import type { ResolvedConfig } from '../config';
 import type { FormField } from '../types';
@@ -255,23 +258,47 @@ function AppIconField({ id, value, error, disabled, onChange, onBlur, config }: 
         onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
     );
   }
+  const openPicker = () => !disabled && setOpen(true);
   return (
-    <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-      <Box
-        sx={{
-          width: 72, height: 72, borderRadius: 1.5, border: '1px dashed', borderColor: error ? 'error.main' : '#d5d9df',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', bgcolor: '#f8f9fb', flexShrink: 0,
-        }}
+    <Box sx={{ display: 'flex', gap: 2, alignItems: 'stretch' }}>
+      <ButtonBase
+        id={id}
+        onClick={openPicker}
+        disabled={disabled}
+        sx={(theme) => ({
+          flex: 1, minHeight: 66, px: 3, borderRadius: 1.5, border: '2px dashed',
+          borderColor: error ? 'error.main' : '#d5d9df', justifyContent: 'flex-start', gap: 1.25,
+          color: 'text.secondary', fontSize: 16, fontFamily: 'inherit',
+          '&:hover': { borderColor: 'primary.main', bgcolor: alpha(theme.palette.primary.main, 0.03) },
+        })}
       >
-        {url ? <Box component="img" src={url} alt="App icon" sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-          : <AddPhotoAlternateOutlined sx={{ color: 'text.secondary' }} />}
-      </Box>
-      <Box sx={{ display: 'flex', gap: 1 }}>
-        <Button id={id} variant="outlined" disabled={disabled} onClick={() => setOpen(true)}>
-          {url ? 'Change image' : 'Add an image'}
-        </Button>
-        {url && (
-          <Button color="inherit" disabled={disabled} onClick={() => { onChange(''); onBlur(); }}>Remove</Button>
+        <FileUploadOutlined sx={{ fontSize: 20 }} />
+        {url ? 'Click to change the image' : 'Click to upload an image'}
+      </ButtonBase>
+      <Box sx={{ position: 'relative', flexShrink: 0 }}>
+        <ButtonBase
+          onClick={openPicker}
+          disabled={disabled}
+          aria-label={url ? 'Change thumbnail' : 'Choose thumbnail'}
+          sx={{
+            width: 96, height: 96, borderRadius: 1.5, border: '1px solid', borderColor: 'divider', bgcolor: '#f8f9fb', overflow: 'hidden',
+          }}
+        >
+          {url ? (
+            <Box component="img" src={url} alt="Thumbnail" sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          ) : (
+            <ImageOutlined sx={{ fontSize: 30, color: 'text.secondary' }} />
+          )}
+        </ButtonBase>
+        {url && !disabled && (
+          <IconButton
+            size="small"
+            aria-label="Remove thumbnail"
+            onClick={() => { onChange(''); onBlur(); }}
+            sx={{ position: 'absolute', top: -10, right: -10, bgcolor: '#fff', border: '1px solid', borderColor: 'divider', '&:hover': { bgcolor: '#fff' } }}
+          >
+            <CloseIcon sx={{ fontSize: 16 }} />
+          </IconButton>
         )}
       </Box>
       <AppIconPicker
