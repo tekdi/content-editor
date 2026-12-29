@@ -10,9 +10,11 @@ export interface CategoryStepProps {
   busy: boolean;
   onSelect: (value: string) => void;
   onContinue: () => void;
+  /** Close the editor (fires `single-content:cancel`, so the host can go back). */
+  onClose: () => void;
 }
 
-export function CategoryStep({ categories, selected, busy, onSelect, onContinue }: CategoryStepProps) {
+export function CategoryStep({ categories, selected, busy, onSelect, onContinue, onClose }: CategoryStepProps) {
   if (!categories.length) {
     return <Alert severity="warning">No content types configured — pass "primaryCategories" in the config.</Alert>;
   }
@@ -67,7 +69,10 @@ export function CategoryStep({ categories, selected, busy, onSelect, onContinue 
         })}
       </Box>
 
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3.5 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 3.5 }}>
+        <Button color="inherit" size="large" onClick={onClose} disabled={busy}>
+          Close
+        </Button>
         <Button variant="contained" size="large" endIcon={<ArrowForwardIcon />} disabled={!selected || busy} onClick={onContinue}>
           Continue
         </Button>

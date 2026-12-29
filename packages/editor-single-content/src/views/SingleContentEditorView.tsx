@@ -583,7 +583,7 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
   } else if (step === 'category') {
     body = (
       <>
-        <CategoryStep categories={config.categories} selected={category} busy={!!busy} onSelect={setCategory} onContinue={continueFromCategory} />
+        <CategoryStep categories={config.categories} selected={category} busy={!!busy} onSelect={setCategory} onContinue={continueFromCategory} onClose={cancel} />
         {stepError && <Alert severity="error" sx={{ mt: 2 }}>{stepError}</Alert>}
         {busy && <Typography sx={{ mt: 2, color: 'text.secondary' }}>{busy}</Typography>}
       </>
