@@ -1,4 +1,4 @@
-import { Alert, Box, Button, CircularProgress, Divider, Typography } from '@mui/material';
+import { Alert, AlertTitle, Box, Button, CircularProgress, Divider, Typography } from '@mui/material';
 import CheckIcon from '@mui/icons-material/Check';
 import type { ResolvedConfig } from '../config';
 import { FieldRenderer } from '../form/FieldRenderer';
@@ -20,6 +20,55 @@ export interface MetadataStepProps {
   status?: string;
   /** All fields read-only (content not in Draft). */
   readOnly: boolean;
+  /** Live content opened by its creator: editable, with a notice that changes go live after review. */
+  editingLive?: boolean;
+  /** Opened via `do_id` by a user who did not create the content: read-only. */
+  notOwner?: boolean;
+  /** Reviewer feedback from the last rejection (`rejectComment` / `rejectReasons` on the content). */
+  rejection?: Rejection | null;
+}
+
+export interface Rejection {
+  comment?: string;
+  reasons: string[];
+}
+
+/** Reads `rejectComment` / `rejectReasons` from a content record; null when neither is set. */
+export function rejectionOf(content: Record<string, unknown> | null | undefined): Rejection | null {
+  if (!content) return null;
+  const raw = content.rejectReasons;
+  const reasons = (Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [])
+    .map((r) => String(r).trim())
+    .filter(Boolean);
+  const comment = typeof content.rejectComment === 'string' ? content.rejectComment.trim() : '';
+  return reasons.length || comment ? { comment: comment || undefined, reasons } : null;
+}
+
+function RejectionBanner({ rejection }: { rejection: Rejection }) {
+  return (
+    <Alert severity="error" sx={{ mb: 3 }} data-testid="rejection-banner">
+      <AlertTitle>Changes requested by the reviewer</AlertTitle>
+      {rejection.comment && (
+        <Typography variant="body2" sx={{ mb: rejection.reasons.length ? 1 : 0 }}>
+          <strong>Comment:</strong> {rejection.comment}
+        </Typography>
+      )}
+      {rejection.reasons.length > 0 && (
+        <>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            Reasons:
+          </Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+            {rejection.reasons.map((r, i) => (
+              <Typography component="li" variant="body2" key={i}>
+                {r}
+              </Typography>
+            ))}
+          </Box>
+        </>
+      )}
+    </Alert>
+  );
 }
 
 function Indicator({ state }: { state: SaveIndicator }) {
@@ -148,11 +197,19 @@ export function MetadataStep(props: MetadataStepProps) {
           <Alert severity={props.status === 'Review' ? 'warning' : 'info'} sx={{ mb: 3 }}>
             {props.status === 'Review' ? (
               <>This content is <strong>in review</strong>. It can't be edited until the review is complete.</>
+            ) : props.notOwner ? (
+              <>This content was <strong>created by another user</strong>. Only its creator can edit it.</>
             ) : (
               <>This content is <strong>{props.status}</strong>. Only Draft content can be edited.</>
             )}
           </Alert>
         )}
+        {props.editingLive && (
+          <Alert severity="info" sx={{ mb: 3 }} data-testid="live-edit-notice">
+            This content is <strong>Live</strong>. Your changes are saved as a draft and go live after they pass review.
+          </Alert>
+        )}
+        {props.rejection && <RejectionBanner rejection={props.rejection} />}
         {form.frameworkWarning && (
           <Alert severity="warning" sx={{ mb: 3 }}>
             {form.frameworkWarning}

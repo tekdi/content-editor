@@ -33,7 +33,7 @@ import { ApiError, SESSION_EXPIRED_MESSAGE } from '../api/http';
 import { readTenantConfig, type TenantConfig } from '../api/misc';
 import { sendTelemetry } from '../api/telemetry';
 import { CategoryStep } from '../components/CategoryStep';
-import { MetadataStep, type SaveIndicator } from '../components/MetadataStep';
+import { MetadataStep, rejectionOf, type SaveIndicator } from '../components/MetadataStep';
 import type { PlayerSettings, PreviewSource } from '../components/PreviewPanel';
 import { Stepper } from '../components/Stepper';
 import { UploadStep, type UploadProgress } from '../components/UploadStep';
@@ -541,10 +541,15 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
       : serverPreview;
   const metadataPreview = serverPreview;
 
-  // Only Draft content is editable (opened via `do_id` in Review / Live → read-only, banner shown).
-  const readOnly = !!content?.status && content.status !== 'Draft';
   // Opened with `do_id`: straight to Metadata, no Content type / Upload steps.
   const directEdit = !!config.identifier;
+  // Opened with `do_id` by someone other than its creator (`config.userId` !== `createdBy`) → read-only, whatever the status.
+  const ownsContent = !!config.userId && !!content?.createdBy && content.createdBy === config.userId;
+  const notOwner = directEdit && !!content && !ownsContent;
+  // Draft is editable. Live is editable only by its creator: saving updates the content's draft copy and
+  // Send for Review submits it. Anything else → read-only, banner shown.
+  const editingLive = content?.status === 'Live' && ownsContent;
+  const readOnly = notOwner || (!!content?.status && content.status !== 'Draft' && !editingLive);
 
   const indicator: SaveIndicator = saving ? 'saving' : form.dirty ? 'dirty' : 'saved';
   const locked = !!busy || !!saving || !!done;
@@ -628,6 +633,9 @@ export function SingleContentEditorView({ config: rawConfig, emit }: SingleConte
           player={player}
           status={content?.status}
           readOnly={readOnly}
+          editingLive={editingLive}
+          notOwner={notOwner}
+          rejection={content?.status === 'Draft' && !readOnly ? rejectionOf(content) : null}
         />
       </>
     );

@@ -240,6 +240,7 @@ export interface ContentRecord {
   artifactUrl?: string;
   /** Extracted package URL for H5P / HTML ZIP, set by the server after upload. */
   streamingUrl?: string;
+  createdBy?: string;
   [key: string]: unknown;
 }
 
