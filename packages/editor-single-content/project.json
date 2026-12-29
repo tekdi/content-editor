@@ -1,0 +1,8 @@
+{
+  "name": "editor-single-content",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/editor-single-content/src",
+  "projectType": "library",
+  "tags": ["scope:content"],
+  "targets": {}
+}

@@ -3,9 +3,12 @@ import type { EditorWrapperConfig } from '@editor/editor-webcomponent';
 import { registerShellComponents } from '@editor/shell-manage';
 import { SHELL_EVENTS } from '@editor/shell-manage';
 import type { ShellManageConfig } from '@editor/shell-manage';
+import { registerSingleContentEditor, SINGLE_CONTENT_EVENTS } from '@editor/editor-single-content';
+import type { SingleContentEditorConfig } from '@editor/editor-single-content';
 
 registerEditorWrapper();
 registerShellComponents();
+registerSingleContentEditor();
 
 const defaultConfig: EditorWrapperConfig = {
   editorType: 'content',
@@ -146,11 +149,31 @@ const shellConfig: ShellManageConfig =
   }
 };
 
-const CONFIGS: Record<string, EditorWrapperConfig | ShellManageConfig> = {
+// <single-content-editor>: '/qa-lap' → demo dev proxy → https://qa-lap.prathamdigital.org (sends the authToken cookie). Token/tenant come from the sidebar (localStorage.token / tenantId).
+const singleContentConfig: SingleContentEditorConfig = {
+  base_url: '/qa-lap',
+  brandLogo: 'https://qa-plp.prathamdigital.org/_next/image?url=%2F_next%2Fstatic%2Fmedia%2FPratham_Logo.4f511896.png&w=256&q=75',
+  channel: 'scp-channel',
+  framework: 'pos-framework',
+  userId: '254f58a3-3638-40e6-9921-7c4035ac7965',
+  userName: 'Usersixtyseven',
+  primaryCategories: [
+    { name: 'Learning Resource', value: 'Learning Resource', MUIicon: 'DescriptionOutlined', Description: 'PDFs, videos, audio files, documents' },
+    { name: 'Story', value: 'Story', MUIicon: 'ImportContactsOutlined', Description: 'Stories, case studies, examples' },
+    { name: 'Interactive', value: 'Interactive', MUIicon: 'SportsEsportsOutlined', Description: 'H5P, HTML ZIP, interactive exercises' },
+    { name: 'Activity', value: 'Activity', MUIicon: 'EditOutlined', Description: 'Worksheets, exercises, hands-on tasks' },
+  ],
+  theme: { primary: '#FDBE16' },
+};
+
+type AnyConfig = EditorWrapperConfig | ShellManageConfig | SingleContentEditorConfig;
+
+const CONFIGS: Record<string, AnyConfig> = {
   content: defaultConfig,
   course: courseConfig,
   'shell-manage': shellConfig,
   'shell-create': shellConfig,
+  'single-content': singleContentConfig,
 };
 
 const editorEl = document.getElementById('editor') as HTMLElement & {
@@ -158,12 +181,13 @@ const editorEl = document.getElementById('editor') as HTMLElement & {
   getData: () => unknown;
 };
 
-type ShellElement = HTMLElement & { config: ShellManageConfig | null };
+type ShellElement = HTMLElement & { config: AnyConfig | null };
 
-/** Dropdown values rendered by a standalone shell element instead of <editor-wrapper>. */
+/** Dropdown values rendered by a standalone element (taking `config`) instead of <editor-wrapper>. */
 const SHELL_ELEMENTS: Record<string, ShellElement> = {
   'shell-manage': document.getElementById('shell-manage') as ShellElement,
   'shell-create': document.getElementById('shell-create') as ShellElement,
+  'single-content': document.getElementById('single-content') as ShellElement,
 };
 
 const tokenSection = document.getElementById('token-section') as HTMLDivElement;
@@ -204,7 +228,8 @@ EVENTS.forEach((evt) => {
 });
 
 Object.entries(SHELL_ELEMENTS).forEach(([tag, el]) => {
-  SHELL_EVENTS.forEach((evt) => {
+  const events: readonly string[] = tag === 'single-content' ? SINGLE_CONTENT_EVENTS : SHELL_EVENTS;
+  events.forEach((evt) => {
     el.addEventListener(evt, (e) => {
       logEvent(`${tag} → ${evt}`, (e as CustomEvent).detail);
     });
@@ -216,14 +241,14 @@ function isShellType(type: string): boolean {
 }
 
 /** Shows the element for `type` and hands it the config. */
-function applyConfig(type: string, cfg: EditorWrapperConfig | ShellManageConfig): void {
+function applyConfig(type: string, cfg: AnyConfig): void {
   editorEl.hidden = isShellType(type);
   tokenSection.hidden = !isShellType(type);
   for (const [tag, el] of Object.entries(SHELL_ELEMENTS)) {
     el.hidden = tag !== type;
   }
   if (isShellType(type)) {
-    SHELL_ELEMENTS[type].config = cfg as ShellManageConfig;
+    SHELL_ELEMENTS[type].config = cfg;
   } else {
     editorEl.editorConfig = cfg as EditorWrapperConfig;
   }
@@ -232,7 +257,7 @@ function applyConfig(type: string, cfg: EditorWrapperConfig | ShellManageConfig)
 loadBtn.addEventListener('click', () => {
   const type = editorTypeSelect.value;
   try {
-    const cfg = JSON.parse(configEditor.value) as EditorWrapperConfig | ShellManageConfig;
+    const cfg = JSON.parse(configEditor.value) as AnyConfig;
     applyConfig(type, cfg);
     logEvent('>>> config applied', { type });
   } catch {

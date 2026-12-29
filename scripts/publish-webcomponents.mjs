@@ -15,6 +15,7 @@ const target = resolve(
 const bundles = [
   'packages/editor-webcomponent/dist/editor-wrapper.iife.js',
   'packages/shell-manage/dist/shell-manage.iife.js',
+  'packages/editor-single-content/dist/editor-single-content.iife.js',
 ];
 
 mkdirSync(target, { recursive: true });
